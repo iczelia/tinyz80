@@ -211,20 +211,16 @@ SI u16 sub16(u16 a, u16 b, bv cy, bv update_all_flags) {
 }
 
 // Add a word to hl.
-SI void addhl(u16 val) {
-  set_hl(add16(get_hl(), val, 0, 0));
-}
+SI void addhl(u16 val) { set_hl(add16(get_hl(), val, 0, 0)); }
 
 // Add a word to a native 16-bit register.
-SI void addiz(u16 * reg, u16 val) {
-  *reg = add16(*reg, val, 0, 0);
-}
+SI void addiz(u16 * reg, u16 val) { *reg = add16(*reg, val, 0, 0); }
 
 // Add/subtract to HL with carry.
 SI void adchl(u16 v) { set_hl(add16(get_hl(), v, cf, 1)); }
 SI void sbchl(u16 v) { set_hl(sub16(get_hl(), v, cf, 1)); }
-SI u8 inc(u8 a) { bv ncf = cf; u8 q = add8(a, 1, 0); cf = ncf; return q; }
-SI u8 dec(u8 a) { bv ncf = cf; u8 q = sub8(a, 1, 0); cf = ncf; return q; }
+SI u8 inc(u8 a) { bv ncf = cf; u8 q = add8(a, 1, 0); cf = ncf; xyf1(q); return q; }
+SI u8 dec(u8 a) { bv ncf = cf; u8 q = sub8(a, 1, 0); cf = ncf; xyf1(q); return q; }
 
 // Bit operations.
 #define bit_op(name, op, halfcarry) \
@@ -245,7 +241,7 @@ bit_op(lxor, ^, 0)
 #undef bit_op
 
 // compare with A.
-SI void cmpa(u8 val) { sub8(a, val, 0); }
+SI void cmpa(u8 val) { (void)sub8(a, val, 0); }
 
 // A stub for 0xCB opcs.
 #define op_cbh(name, op) \
@@ -436,7 +432,7 @@ void gen_int(u8 data) {
 // ---------------------------------------
 // INSTRUCTION DECODERS
 
-#define H(n, c) case n: c; break;
+#define H(n, ...) case n: __VA_ARGS__; break;
 
 // Adjust WZ after operation.
 SI void awz1(u16 val) { wz = (a << 8) | LO(val + 1); }
@@ -500,7 +496,7 @@ SI void exec(u8 opc) {
   H(0xE3, t1=r16(sp);w16(sp,get_hl());set_hl(wz=t1))
   
   // add block
-  #define op(opc, src) case opc: a = add8(a, src, 0); break;
+  #define op(opc, src) case opc: a = add8(a, src, 0); xyf1(a); break;
   op(0x87, a)
   op(0x80, b)
   op(0x81, c)

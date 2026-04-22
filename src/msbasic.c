@@ -7,14 +7,14 @@
 
 #define MEM_SIZE 0x10000
 
-void erm() {
+void erm(void) {
   struct termios term;
   tcgetattr(0, &term);
   term.c_lflag &= ~(ICANON | ECHO);
   tcsetattr(0, TCSANOW, &term);
 }
 
-void drm() {
+void drm(void) {
   struct termios term;
   tcgetattr(0, &term);
   term.c_lflag |= ICANON | ECHO;
@@ -29,22 +29,22 @@ static int load_file(const char* filename, u16 addr) {
 
   if (s + addr >= MEM_SIZE) {
     fprintf(stderr, "%s too big to fit in memory.\n", filename);
-    R 1;
+    return 1;
   }
 
   fread(m + addr, sizeof(u8), s, f);
   fclose(f);
-  R 0;
+  return 0;
 }
 
 // Stubs.
-u8 port_in(u8 port) { R 0; }
+u8 port_in(u8 port) { return 0; }
 void port_out(u8 port, u8 val) { }
 
 int basic_started = 0;
 
 // Initialisation routine.
-void rst00() {
+void rst00(void) {
   sp = 0x20ED;
   printf("BasicBIOS for Microsoft BASIC v4.7 by Kamila Szewczyk.\n");
   if(!basic_started)
@@ -65,14 +65,14 @@ void rst00() {
 
 int crlf = 0;
 
-_Bool kbhit() {
+_Bool kbhit(void) {
     int bw;
     ioctl(0, FIONREAD, &bw);
     return bw > 0;
 }
 
-void rst08() { putchar(a); ret(); }
-void rst10() {
+void rst08(void) { putchar(a); ret(); }
+void rst10(void) {
   if(crlf) {
     crlf = 0;
     a = '\n';
@@ -84,15 +84,15 @@ void rst10() {
   if(a == 127) { a = '\b'; printf("\b "); }
   ret();
 }
-void rst18() { zf = !kbhit(); ret(); }
-void rst38() { ret(); } // interrupt stub.
+void rst18(void) { zf = !kbhit(); ret(); }
+void rst38(void) { ret(); } // interrupt stub.
 
 static void run_basic(const char* filename) {
   init();
   memset(m, 0, MEM_SIZE);
 
   if (load_file(filename, 0x150) != 0)
-    R;
+    return;
   puts(filename);
 
   pc = 0x0000;
