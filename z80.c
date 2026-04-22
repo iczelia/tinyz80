@@ -10,15 +10,9 @@
 typedef int8_t i8;
 typedef uint8_t u8;
 typedef uint16_t u16;
+typedef uint32_t u32;
 typedef _Bool bv;
 #define SI static inline
-#define R return
-
-// Defining a single-expression function body.
-// Equivalent declarations:
-// u8 f(u8 a)_(a * 2)
-// u8 f(u8 a) { return a * 2; }
-#define _(a...) {return({a;});}
 
 // ---------------------------------------
 // PROCESSOR STATE.
@@ -70,9 +64,9 @@ extern u8 port_in(u8 port);
 extern void port_out(u8 port, u8 val);
 
 // Exposed API.
-void init();
-void step();
-void gen_nmi();
+void init(void);
+void step(void);
+void gen_nmi(void);
 void gen_int(u8 data);
 
 // ---------------------------------------
@@ -80,24 +74,24 @@ void gen_int(u8 data);
 
 // Extracting n-th bit of a number, byte-wise memory access.
 #define bit(n, val) (((val) >> (n)) & 1)
-#define r8(a) m[a]
-#define w8(a, v) m[a] = v
+#define r8(a) m[(a) & 0xFFFF]
+#define w8(a, v) m[(a) & 0xFFFF] = v
 
 // Higher/lower byte of a u16.
 #define HI(a) ((a) >> 8)
 #define LO(a) ((a) & 0xFF)
 
 // Memory access with word granularity.
-SI u16 r16(u16 a) _ ((r8(a + 1) << 8) | r8(a))
+SI u16 r16(u16 a) { return (r8(a + 1) << 8) | r8(a); }
 SI void w16(u16 a, u16 v) { w8(a, LO(v)); w8(a + 1, HI(v)); }
 
 // Stack operations.
 SI void psh(u16 v) { w16(sp -= 2, v); }
-SI u16 pop() _ (r16((sp += 2) - 2))
+SI u16 pop(void) { return r16((sp += 2) - 2); }
 
 // Querying program data and incrementing the instruction pointer.
-SI u8 p8() _ (r8(pc++))
-SI u16 p16() _ (r16((pc += 2) - 2))
+SI u8 p8(void) { return r8(pc++); }
+SI u16 p16(void) { return r16((pc += 2) - 2); }
 
 SI void set_bc(u16 v) { b = HI(v); c = LO(v); }
 SI void set_hl(u16 v) { h = HI(v); l = LO(v); }
@@ -105,9 +99,10 @@ SI void set_de(u16 v) { d = HI(v); e = LO(v); }
 
 // Setting / getting the "full" flags register.
 // Order: cf nf pf xf hf yf zf sf.
-SI u8 get_f() _ (
-  cf | (nf << 1) | (pf << 2) | (xf << 3)
-| (hf << 4) | (yf << 5) | (zf << 6) | (sf << 7))
+SI u8 get_f(void) {
+  return cf | (nf << 1) | (pf << 2) | (xf << 3)
+       | (hf << 4) | (yf << 5) | (zf << 6) | (sf << 7);
+}
 
 SI void set_f(u8 val) {
   cf = bit(0, val);
@@ -121,19 +116,19 @@ SI void set_f(u8 val) {
 }
 
 // 16-bit register pairs.
-SI u16 get_bc() _ ((b << 8) | c)
-SI u16 get_hl() _ ((h << 8) | l)
-SI u16 get_de() _ ((d << 8) | e)
-SI u16 get_af() _ ((a << 8) | get_f())
+SI u16 get_bc(void) { return (b << 8) | c; }
+SI u16 get_hl(void) { return (h << 8) | l; }
+SI u16 get_de(void) { return (d << 8) | e; }
+SI u16 get_af(void) { return (a << 8) | get_f(); }
 
 // ---------------------------------------
 // INSTRUCTION IMPLEMENTATIONS.
 
 // increments R, preserving the highest bit.
-SI void inc_r() { r = (r & 0x80) | ((r + 1) & 0x7f); }
+SI void inc_r(void) { r = (r & 0x80) | ((r + 1) & 0x7f); }
 
 // find the carry bit in addition on bits n and n-1
-SI bv carry(int n, u16 a, u16 b, bv cy) _ (bit(n, (a + b + cy) ^ a ^ b))
+SI bv carry(int n, u16 a, u16 b, bv cy) { return bit(n, (a + b + cy) ^ a ^ b); }
 
 // Check whether the parity of a byte is even.
 SI bv parity(u8 x) {
@@ -148,7 +143,7 @@ SI void jmp(u16 a) { wz = pc = a; }
 SI void call(u16 dest) { psh(pc); jmp(dest); }
 SI void cjmp(bv c) { u16 t = p16(); if (c) jmp(t); wz = t; }
 SI void ccall(bv c) { u16 t = p16(); if (c) call(t); wz = t; }
-SI void ret() { jmp(pop()); }
+SI void ret(void) { jmp(pop()); }
 SI void cret(bv c) { if (c) ret(); }
 
 // Relative jumps.
@@ -172,7 +167,7 @@ SI u8 add8(u8 a, u8 b, bv cy) {
   nf = 0;
   szf8(res);
   xyf1(res);
-  R res;
+  return res;
 }
 
 // Subtraction by addition of negated value.
@@ -180,42 +175,52 @@ SI u8 sub8(u8 a, u8 b, bv cy) {
   u8 v = add8(a, ~b, !cy);
   cf = !cf; hf = !hf;
   nf = 1;
-  R v;
+  return v;
 }
 
-SI u16 add16(u16 a, u16 b, bv cy) {
-  u8 lo = add8(a, b, cy);
-  
-  u16 res = (add8(HI(a), HI(b), cf) << 8) | lo;
-  zf = res == 0; wz = a + 1; R res;
+SI u16 add16(u16 a, u16 b, bv cy, bv update_all_flags) {
+  u32 res = (u32)a + (u32)b + (u32)cy;
+  hf = ((a ^ b ^ (u16)res) >> 12) & 1;
+  cf = (res >> 16) & 1;
+  nf = 0;
+  xf = (res >> 11) & 1;
+  yf = (res >> 13) & 1;
+  if (update_all_flags) {
+    pf = !((a ^ b) & 0x8000) && ((a ^ res) & 0x8000);
+    zf = (u16)res == 0;
+    sf = (res >> 15) & 1;
+  }
+  wz = a + 1;
+  return (u16)res;
 }
 
-SI u16 sub16(u16 a, u16 b, bv cy) {
-  u8 lo = sub8(a, b, cy);
-  
-  u16 res = (sub8(HI(a), HI(b), cf) << 8) | lo;
-  zf = res == 0; wz = a + 1; R res;
+SI u16 sub16(u16 a, u16 b, bv cy, bv update_all_flags) {
+  u32 res = (u32)a - (u32)b - (u32)cy;
+  hf = ((a ^ b ^ (u16)res) >> 12) & 1;
+  cf = (res >> 16) & 1;
+  nf = 1;
+  xf = (res >> 11) & 1;
+  yf = (res >> 13) & 1;
+  if (update_all_flags) {
+    pf = ((a ^ b) & 0x8000) && ((a ^ res) & 0x8000);
+    zf = (u16)res == 0;
+    sf = (res >> 15) & 1;
+  }
+  wz = a + 1;
+  return (u16)res;
 }
 
 // Add a word to hl.
-SI void addhl(u16 val) {
-  bv nsf = sf; bv nzf = zf; bv npf = pf;
-  set_hl(add16(get_hl(), val, 0));
-  sf = nsf; zf = nzf; pf = npf;
-}
+SI void addhl(u16 val) { set_hl(add16(get_hl(), val, 0, 0)); }
 
 // Add a word to a native 16-bit register.
-SI void addiz(u16 * reg, u16 val) {
-  bv nsf = sf; bv nzf = zf; bv npf = pf;
-  *reg = add16(*reg, val, 0);
-  sf = nsf; zf = nzf; pf = npf;
-}
+SI void addiz(u16 * reg, u16 val) { *reg = add16(*reg, val, 0, 0); }
 
 // Add/subtract to HL with carry.
-SI void adchl(u16 v) { u16 q = add16(get_hl(), v, cf); szf16(q); set_hl(q); }
-SI void sbchl(u16 v) { u16 q = sub16(get_hl(), v, cf); szf16(q); set_hl(q); }
-SI u8 inc(u8 a) { bv ncf = cf; u8 q = add8(a, 1, 0); cf = ncf; R q; }
-SI u8 dec(u8 a) { bv ncf = cf; u8 q = sub8(a, 1, 0); cf = ncf; R q; }
+SI void adchl(u16 v) { set_hl(add16(get_hl(), v, cf, 1)); }
+SI void sbchl(u16 v) { set_hl(sub16(get_hl(), v, cf, 1)); }
+SI u8 inc(u8 a) { bv ncf = cf; u8 q = add8(a, 1, 0); cf = ncf; return q; }
+SI u8 dec(u8 a) { bv ncf = cf; u8 q = sub8(a, 1, 0); cf = ncf; return q; }
 
 // Bit operations.
 #define bit_op(name, op, halfcarry) \
@@ -236,17 +241,17 @@ bit_op(lxor, ^, 0)
 #undef bit_op
 
 // compare with A.
-SI void cmpa(u8 val) { sub8(a, val, 0); xyf1(val); }
+SI void cmpa(u8 val) { (void)sub8(a, val, 0); }
 
 // A stub for 0xCB opcs.
-#define op_cbh(name, op...) \
+#define op_cbh(name, op) \
   SI u8 name(u8 val) { \
     op \
     szf8(val); \
     xyf1(val); \
     pf = parity(val); \
     nf = hf = 0; \
-    R val; \
+    return val; \
   }
 
 // Rotate left/right with carry.
@@ -267,7 +272,7 @@ op_cbh(srl, cf = val & 1; val >>= 1;)
 SI u8 bt(u8 val, u8 n) {
   u8 res = val & (1 << n);
   szf8(res); xyf1(val);
-  hf = 1; pf = zf; nf = 0; R res;
+  hf = 1; pf = zf; nf = 0; return res;
 }
 
 // Altering 16-bit register pairs.
@@ -276,7 +281,7 @@ SI u8 bt(u8 val, u8 n) {
 #define dde(n) set_de(get_de() + (n))
 
 // Copying data.
-SI void ldi() {
+SI void ldi(void) {
   u8 val = r8(get_hl());
   
   w8(get_de(), val);
@@ -289,10 +294,10 @@ SI void ldi() {
   pf = get_bc() > 0;
 }
 
-SI void ldd() { ldi(); dhl(-2); dde(-2); }
+SI void ldd(void) { ldi(); dhl(-2); dde(-2); }
 
 // Comparison
-SI void cpi() {
+SI void cpi(void) {
   bv ncf = cf;
   u8 v = sub8(a, r8(get_hl()), 0);
   dhl(1); dbc(-1);
@@ -302,31 +307,32 @@ SI void cpi() {
   wz += 1;
 }
 
-SI void cpd() { cpi(); dhl(-2); wz -= 2; }
+SI void cpd(void) { cpi(); dhl(-2); wz -= 2; }
 
 // PIO
-SI void inr(u8 * r) {
-  *r = port_in(c);
-  szf8(*r);
-  pf = parity(*r);
+SI void inr(u8 * r_ptr) {
+  *r_ptr = port_in(c);
+  szf8(*r_ptr);
+  xyf1(*r_ptr);
+  pf = parity(*r_ptr);
   nf = hf = 0;
 }
 
-SI void adji() {
+SI void adji(void) {
   dhl(1);
   zf = --b == 0;
   nf = 1;
   wz = get_bc() + 1;
 }
 
-SI void ini() { w8(get_hl(), port_in(c)); adji(); }
-SI void outi() { port_out(c, r8(get_hl())); adji(); }
+SI void ini(void) { w8(get_hl(), port_in(c)); adji(); }
+SI void outi(void) { port_out(c, r8(get_hl())); adji(); }
 
-SI void ind() { ini(); dhl(-2); wz = get_bc() - 2; }
-SI void outd() { outi(); dhl(-2); wz = get_bc() - 2; }
+SI void ind(void) { ini(); dhl(-2); wz = get_bc() - 2; }
+SI void outd(void) { outi(); dhl(-2); wz = get_bc() - 2; }
 
 // Decimal adjust.
-SI void daa() {
+SI void daa(void) {
   u8 bcd = 0;
   
   if ((a & 0x0F) > 0x09 || hf)
@@ -347,7 +353,7 @@ SI void daa() {
 }
 
 // Displacement computation. Updates the WZ pair.
-SI u16 dp(u16 b, i8 d) _ (wz = b + d)
+SI u16 dp(u16 b_val, i8 d_val) { return wz = b_val + d_val; }
 
 // ---------------------------------------
 // EXECUTION.
@@ -359,7 +365,7 @@ SI void exec_ed(u8 opc);
 SI void exec_ind(u8 opc, u16 * ir);
 
 // User interface.
-void init() {
+void init(void) {
   pc = ix = iy = wz = 0;
   sp = 0xFFFF;
   
@@ -384,18 +390,18 @@ void init() {
 }
 
 // Execute an instruction and handle interrupts.
-void step() {
+void step(void) {
   exec(halted ? 0x00 : p8());
   
   if (iff_set) {
     iff_set = 0;
     iff1 = iff2 = 1;
-    R;
+    return;
   }
   
   if (nmi_pending) {
     nmi_pending = halted = iff1 = 0;
-    inc_r(); call(0x66); R;
+    inc_r(); call(0x66); return;
   }
   
   if (int_pending && iff1) {
@@ -405,15 +411,15 @@ void step() {
     
     // Dispatch the interrupt based on the interrupt mode.
     switch (im) {
-    case 0: exec(int_vec); R;
-    case 1: call(0x38); R;
-    case 2: call(r16((i << 8) | int_vec)); R;
+    case 0: exec(int_vec); return;
+    case 1: call(0x38); return;
+    case 2: call(r16((i << 8) | int_vec)); return;
     }
   }
 }
 
 // Schedule a NMI
-void gen_nmi() {
+void gen_nmi(void) {
   nmi_pending = 1;
 }
 
@@ -426,7 +432,7 @@ void gen_int(u8 data) {
 // ---------------------------------------
 // INSTRUCTION DECODERS
 
-#define H(n, c...) case n: c; break;
+#define H(n, ...) case n: __VA_ARGS__; break;
 
 // Adjust WZ after operation.
 SI void awz1(u16 val) { wz = (a << 8) | LO(val + 1); }
@@ -583,7 +589,7 @@ SI void exec(u8 opc) {
   H(0x1F, t2=cf;cf=a&1;a=(a>>1)|(t2<<7);nf=hf=0;xyf1(a))
   
   // bit operations
-  #define op(opA, opB, opC, opD, opE, opH, opL, opDHL, opI, name) \
+  #define op_bit(opA, opB, opC, opD, opE, opH, opL, opDHL, opI, name) \
     case opA: name(a); break; \
     case opB: name(b); break; \
     case opC: name(c); break; \
@@ -593,11 +599,11 @@ SI void exec(u8 opc) {
     case opL: name(l); break; \
     case opDHL: name(r8(get_hl())); break; \
     case opI: name(p8()); break;
-  op(0xA7, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xE6, land)
-  op(0xB7, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xF6, lor)
-  op(0xAF, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xEE, lxor)
-  op(0xBF, 0xB8, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xFE, cmpa)
-  #undef op
+  op_bit(0xA7, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xE6, land)
+  op_bit(0xB7, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xF6, lor)
+  op_bit(0xAF, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xEE, lxor)
+  op_bit(0xBF, 0xB8, 0xB9, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xFE, cmpa)
+  #undef op_bit
   
   // jmp imm
   H(0xC3, jmp(p16()))
@@ -752,17 +758,17 @@ SI void exec_ind(u8 opc, u16 * ir) {
   H(0x77, w8(IDP,a))
   
   // loading to registers.
-  #define op(ob, oc, od, oe, oh, ol, oa, var) \
+  #define op_ld(ob, oc, od, oe, oh, ol, oa, var) \
     H(ob, b = var) H(oc, c = var) H(od, d = var) H(oe, e = var) \
     H(oh, h = var) H(ol, l = var) H(oa, a = var)
-  #define op2(ob, oc, od, oe, oa, var) \
+  #define op2_ld(ob, oc, od, oe, oa, var) \
     H(ob, b = var) H(oc, c = var) H(od, d = var) H(oe, e = var) \
     H(oa, a = var)
-  op(0x46, 0x4E, 0x56, 0x5E, 0x66, 0x6E, 0x7E, r8(IDP))
-  op2(0x44, 0x4C, 0x54, 0x5C, 0x7C, IHI)
-  op2(0x45, 0x4D, 0x55, 0x5D, 0x7D, ILO)
-  #undef op
-  #undef op2
+  op_ld(0x46, 0x4E, 0x56, 0x5E, 0x66, 0x6E, 0x7E, r8(IDP))
+  op2_ld(0x44, 0x4C, 0x54, 0x5C, 0x7C, IHI)
+  op2_ld(0x45, 0x4D, 0x55, 0x5D, 0x7D, ILO)
+  #undef op_ld
+  #undef op2_ld
   
   // ld IHI/ILO r/imm/IHI/ILO
   H(0x67, *ir=ILO|(a<<8))
@@ -790,7 +796,7 @@ SI void exec_ind(u8 opc, u16 * ir) {
   H(0xE3, t1=r16(sp);w16(sp,*ir);wz=*ir=t1)
   
   // two byte prefix
-  H(0xCB, t1=IDP;exec_cb2(p8(),t1))
+  H(0xCB, t1=IDP; exec_cb2(p8(),t1))
   
   default:
     // non-prefixed opc & decrement r
@@ -808,46 +814,46 @@ SI void exec_cb(u8 opc) {
   inc_r();
   
   // https://eduinf.waw.pl/inf/retro/004_z80_inst/0014.php
-  u8 dk = (opc >> 6) & 0b11; // op kind
-  u8 da = (opc >> 3) & 0b111; // auxiliary / op0 kind type
-  u8 dr = opc & 0b111; // data
+  u8 dk = (opc >> 6) & 3; // op kind
+  u8 da = (opc >> 3) & 7; // auxiliary / op0 kind type
+  u8 dr = opc & 7; // data
   
   // auxiliary storage for data under hl.
   u8 hlr = 0;
   
   // pointer to the storage.
-  u8* reg = 0;
+  u8* r_p = 0;
   switch (dr) {
-  H(0,reg=&b) H(1,reg=&c) H(2,reg=&d) H(3,reg=&e) H(4,reg=&h)
-  H(5,reg=&l) H(6, hlr=r8(get_hl());reg=&hlr) H(7,reg=&a)
+  H(0,r_p=&b) H(1,r_p=&c) H(2,r_p=&d) H(3,r_p=&e) H(4,r_p=&h)
+  H(5,r_p=&l) H(6, hlr=r8(get_hl());r_p=&hlr) H(7,r_p=&a)
   }
   
   switch (dk) {
   // Rotation
   case 0:
     switch (da) {
-    #define op(n,f) case n: *reg = f(*reg); break;
-    op(0, rlc) op(1, rrc)
-    op(2, rl) op(3, rr)
-    op(4, sla) op(5, sra)
-    op(6, sll) op(7, srl)
-    #undef op
+    #define op_rot(n,f) case n: *r_p = f(*r_p); break;
+    op_rot(0, rlc) op_rot(1, rrc)
+    op_rot(2, rl) op_rot(3, rr)
+    op_rot(4, sla) op_rot(5, sra)
+    op_rot(6, sll) op_rot(7, srl)
+    #undef op_rot
     }
     break;
   // Testing bits
   case 1:
-    bt(*reg, da);
+    bt(*r_p, da);
     
     // Odd edge case. See the WZ comment.
     if (dr == 6)
       xyf1(HI(wz));
     break;
-  H(2, *reg&=~(1<<da))
-  H(3, *reg|=1<<da)
+  H(2, *r_p&=~(1<<da))
+  H(3, *r_p|=1<<da)
   }
   
   // Write back to hl ptr if needed.
-  if (reg == &hlr)
+  if (r_p == &hlr)
     w8(get_hl(), hlr);
 }
 
@@ -856,20 +862,20 @@ SI void exec_cb2(u8 opc, u16 addr) {
   u8 val = r8(addr);
   u8 res = 0;
   
-  u8 dk = (opc >> 6) & 0b11; // op kind
-  u8 da = (opc >> 3) & 0b111; // auxiliary / op0 kind type
-  u8 dr = opc & 0b111; // data
+  u8 dk = (opc >> 6) & 3; // op kind
+  u8 da = (opc >> 3) & 7; // auxiliary / op0 kind type
+  u8 dr = opc & 7; // data
   
   switch (dk) {
   // Rotation
   case 0:
     switch (da) {
-    #define op(n,f) case n: res = f(val); break;
-    op(0, rlc) op(1, rrc)
-    op(2, rl) op(3, rr)
-    op(4, sla) op(5, sra)
-    op(6, sll) op(7, srl)
-    #undef op
+    #define op_rot(n,f) case n: res = f(val); break;
+    op_rot(0, rlc) op_rot(1, rrc)
+    op_rot(2, rl) op_rot(3, rr)
+    op_rot(4, sla) op_rot(5, sra)
+    op_rot(6, sll) op_rot(7, srl)
+    #undef op_rot
     }
     break;
   case 1:
@@ -893,7 +899,7 @@ SI void exec_cb2(u8 opc, u16 addr) {
     w8(addr, res);
 }
 
-SI void rot_ep() {
+SI void rot_ep(void) {
   nf = hf = 0;
   xyf1(a);
   szf8(a);
@@ -910,8 +916,8 @@ SI void exec_ed(u8 opc) {
   H(0x4F, r=a)
   
   // ld a, i/r
-  H(0x57, a=i;szf8(a);hf=nf=0;pf=iff2)
-  H(0x5F, a=r;szf8(a);hf=nf=0;pf=iff2)
+  H(0x57, a=i;szf8(a);hf=nf=0;pf=iff2;xyf1(a))
+  H(0x5F, a=r;szf8(a);hf=nf=0;pf=iff2;xyf1(a))
   
   // retn
   case 0x45: case 0x55: case 0x65: case 0x75:
@@ -922,15 +928,15 @@ SI void exec_ed(u8 opc) {
   
   // ldi & ldir, ldd & lddr
   H(0xA0, ldi())
-  H(0xB0, ldi();if(get_bc())wz=--pc,--pc;)
+  H(0xB0, ldi(); if (get_bc()) { wz = --pc; --pc; })
   H(0xA8, ldd())
-  H(0xB8, ldd();if(get_bc())wz=--pc,--pc;)
+  H(0xB8, ldd(); if (get_bc()) { wz = --pc; --pc; })
   
   // cpi & cpd
   H(0xA1, cpi()) H(0xA9, cpd())
   
   // cpir & cpdr
-  H(0xB1, cpi();if(get_bc()&&!zf)wz=--pc,--pc;else++wz)
+  H(0xB1, cpi(); if (get_bc() && !zf) { wz = --pc; --pc; } else ++wz)
   H(0xB9, cpd();if(get_bc()&&!zf)pc-=2;else++wz)
   
   // in r, (c)
