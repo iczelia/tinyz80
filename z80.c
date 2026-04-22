@@ -74,8 +74,8 @@ void gen_int(u8 data);
 
 // Extracting n-th bit of a number, byte-wise memory access.
 #define bit(n, val) (((val) >> (n)) & 1)
-#define r8(a) m[a]
-#define w8(a, v) m[a] = v
+#define r8(a) m[(a) & 0xFFFF]
+#define w8(a, v) m[(a) & 0xFFFF] = v
 
 // Higher/lower byte of a u16.
 #define HI(a) ((a) >> 8)
@@ -219,8 +219,8 @@ SI void addiz(u16 * reg, u16 val) { *reg = add16(*reg, val, 0, 0); }
 // Add/subtract to HL with carry.
 SI void adchl(u16 v) { set_hl(add16(get_hl(), v, cf, 1)); }
 SI void sbchl(u16 v) { set_hl(sub16(get_hl(), v, cf, 1)); }
-SI u8 inc(u8 a) { bv ncf = cf; u8 q = add8(a, 1, 0); cf = ncf; xyf1(q); return q; }
-SI u8 dec(u8 a) { bv ncf = cf; u8 q = sub8(a, 1, 0); cf = ncf; xyf1(q); return q; }
+SI u8 inc(u8 a) { bv ncf = cf; u8 q = add8(a, 1, 0); cf = ncf; return q; }
+SI u8 dec(u8 a) { bv ncf = cf; u8 q = sub8(a, 1, 0); cf = ncf; return q; }
 
 // Bit operations.
 #define bit_op(name, op, halfcarry) \
@@ -496,7 +496,7 @@ SI void exec(u8 opc) {
   H(0xE3, t1=r16(sp);w16(sp,get_hl());set_hl(wz=t1))
   
   // add block
-  #define op(opc, src) case opc: a = add8(a, src, 0); xyf1(a); break;
+  #define op(opc, src) case opc: a = add8(a, src, 0); break;
   op(0x87, a)
   op(0x80, b)
   op(0x81, c)
